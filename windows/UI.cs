@@ -102,7 +102,7 @@ sealed class HelpGlyph : Control
     }
 }
 
-/// Окно «?»: что это, как пользоваться, чьё.
+/// Окно «?»: что это, как пользоваться и что менялось.
 sealed class AboutForm : Form
 {
     static AboutForm? shown;
@@ -135,13 +135,18 @@ sealed class AboutForm : Form
         Padding = new Padding(14);
         Font = Palette.Text;
 
-        var col = Ui.Column(W);
-        col.Controls.Add(Ui.L("Proxy Tunnel", Palette.Header, width: W));
-        col.Controls.Add(Ui.L("Отправляет Claude и выбранные сайты через ваш сервер за границей. Всё остальное работает напрямую, как без программы.", width: W));
-        col.Controls.Add(Ui.L("1. Настройки → адрес сервера → «Настроить сервер». Это один раз.", width: W));
-        col.Controls.Add(Ui.L("2. Нажмите на верхнюю карточку — туннель включится.", width: W));
-        col.Controls.Add(Ui.L("3. Перезапустите Claude Code и браузер.", width: W));
-        col.Controls.Add(Ui.L("Сайты для туннеля — в настройках, раздел «Через туннель». Если что-то не так — загляните в журнал.", Palette.Small, Palette.Sub, W));
+        var tabs = new TabControl { Width = W + 8 };
+        var aboutTab = new TabPage("О программе") { BackColor = Color.White };
+        var changesTab = new TabPage("Что нового") { BackColor = Color.White };
+
+        var col = Ui.Column(W - 20);
+        col.Padding = new Padding(8);
+        col.Controls.Add(Ui.L("Proxy Tunnel", Palette.Header, width: W - 20));
+        col.Controls.Add(Ui.L("Отправляет Claude и выбранные сайты через ваш сервер за границей. Всё остальное работает напрямую, как без программы.", width: W - 20));
+        col.Controls.Add(Ui.L("1. Настройки → адрес сервера → «Настроить сервер». Это один раз.", width: W - 20));
+        col.Controls.Add(Ui.L("2. Нажмите на верхнюю карточку — туннель включится.", width: W - 20));
+        col.Controls.Add(Ui.L("3. Перезапустите Claude Code и браузер.", width: W - 20));
+        col.Controls.Add(Ui.L("Сайты для туннеля — в настройках, раздел «Через туннель». Если что-то не так — загляните в журнал.", Palette.Small, Palette.Sub, W - 20));
         // Ссылки — столбиком, каждая на своей строке.
         var more = Link("Подробнее об инструменте", Config.ToolPageUrl);
         more.Margin = new Padding(0, 12, 0, 3);
@@ -150,7 +155,31 @@ sealed class AboutForm : Form
         var lifeos = Link(lab + "Life OS", Config.LifeOSUrl);
         lifeos.LinkArea = new LinkArea(lab.Length, "Life OS".Length);
         col.Controls.Add(lifeos);
-        Controls.Add(col);
+        aboutTab.Controls.Add(col);
+
+        var changes = Ui.Column(W - 20);
+        changes.Padding = new Padding(8);
+        changes.Controls.Add(Ui.L("Версия 1.4", Palette.Bold, width: W - 20));
+        changes.Controls.Add(Ui.L("Проверка не краснеет, если сервер выходит в интернет по IPv6. В окне «?» — что нового.", Palette.Small, Palette.Sub, W - 20));
+        changes.Controls.Add(Ui.L("Версия 1.3.1", Palette.Bold, width: W - 20));
+        changes.Controls.Add(Ui.L("Codex и Gemini в терминале Windows идут через туннель сами.", Palette.Small, Palette.Sub, W - 20));
+        changes.Controls.Add(Ui.L("Версия 1.3", Palette.Bold, width: W - 20));
+        changes.Controls.Add(Ui.L("Codex, Gemini и, по желанию, VS Code на Mac.", Palette.Small, Palette.Sub, W - 20));
+        changes.Controls.Add(Ui.L("Версия 1.2.1", Palette.Bold, width: W - 20));
+        changes.Controls.Add(Ui.L("На Mac остаётся только одна запущенная копия программы.", Palette.Small, Palette.Sub, W - 20));
+        changes.Controls.Add(Ui.L("Версия 1.2", Palette.Bold, width: W - 20));
+        changes.Controls.Add(Ui.L("ChatGPT и Gemini добавлены в стандартный список сайтов.", Palette.Small, Palette.Sub, W - 20));
+        var all = Link("Все версии на сайте", Config.ChangelogUrl);
+        all.Margin = new Padding(0, 10, 0, 3);
+        changes.Controls.Add(all);
+        changesTab.Controls.Add(changes);
+
+        // Height follows the taller tab, so a longer changelog never gets cut off.
+        aboutTab.AutoScroll = changesTab.AutoScroll = true;
+        tabs.Height = Math.Max(col.PreferredSize.Height, changes.PreferredSize.Height) + 40;
+        tabs.TabPages.Add(aboutTab);
+        tabs.TabPages.Add(changesTab);
+        Controls.Add(tabs);
     }
 }
 
@@ -296,9 +325,11 @@ sealed class StatusForm : Form
         {
             var upd = Ui.L($"Доступна версия {nv}", Palette.Bold, Palette.Blue);
             upd.Margin = new Padding(0, 8, 8, 2);
+            var changes = new LinkLabel { Text = "ⓘ Что нового", AutoSize = true, Font = Palette.Text, Margin = new Padding(0, 9, 8, 2) };
+            changes.LinkClicked += (_, _) => Ui.Open(Config.ChangelogUrl);
             var dl = new LinkLabel { Text = "Скачать", AutoSize = true, Font = Palette.Text, Margin = new Padding(0, 9, 0, 2) };
             dl.LinkClicked += (_, _) => Ui.Open(AppUpdate.DownloadUrl);
-            body.Controls.Add(Ui.Row(upd, dl));
+            body.Controls.Add(Ui.Row(upd, changes, dl));
         }
 
         if (core.Config.IsComplete && core.Enabled)
@@ -479,13 +510,15 @@ sealed class SettingsForm : Form
         root.Controls.Add(Ui.L("Браузер и приложение Claude: эти сайты — через сервер, остальные — напрямую. Один домен в строке, поддомены включаются. Изменения — после «Сохранить».", Palette.Small, Palette.Sub, W));
 
         // Дополнительно
-        var h5 = Ui.L("Дополнительно", Palette.Header);
-        h5.Margin = new Padding(0, 18, 0, 4);
+        var advancedOpen = false;
+        var h5 = new LinkLabel { Text = "▸ Дополнительно", AutoSize = true, Font = Palette.Header, Margin = new Padding(0, 18, 0, 4) };
+        var advanced = Ui.Column(W);
+        advanced.Visible = false;
         root.Controls.Add(h5);
-        root.Controls.Add(Ui.Row(Ui.Caption("Пользователь туннеля"), tunnelUser));
-        root.Controls.Add(Ui.Row(Ui.Caption("Порт туннеля на компьютере"), localPort));
-        root.Controls.Add(Ui.Row(Ui.Caption("Порт прокси на сервере"), remotePort));
-        root.Controls.Add(Ui.Row(Ui.Caption("Порт PAC"), pacPort));
+        advanced.Controls.Add(Ui.Row(Ui.Caption("Пользователь туннеля"), tunnelUser));
+        advanced.Controls.Add(Ui.Row(Ui.Caption("Порт туннеля на компьютере"), localPort));
+        advanced.Controls.Add(Ui.Row(Ui.Caption("Порт прокси на сервере"), remotePort));
+        advanced.Controls.Add(Ui.Row(Ui.Caption("Порт PAC"), pacPort));
         var forget = new Button { Text = "Забыть ключ сервера…", AutoSize = true };
         forget.Click += (_, _) =>
         {
@@ -497,7 +530,14 @@ sealed class SettingsForm : Form
                 note.Text = core.Message;
             }
         };
-        root.Controls.Add(forget);
+        advanced.Controls.Add(forget);
+        root.Controls.Add(advanced);
+        h5.LinkClicked += (_, _) =>
+        {
+            advancedOpen = !advancedOpen;
+            advanced.Visible = advancedOpen;
+            h5.Text = (advancedOpen ? "▾ " : "▸ ") + "Дополнительно";
+        };
 
         autostart.Margin = new Padding(0, 14, 0, 4);
         autostart.CheckedChanged += (_, _) => { if (!loaded) return; try { Autostart.On = autostart.Checked; } catch (Exception e) { note.Text = "Автозапуск: " + e.Message; } };

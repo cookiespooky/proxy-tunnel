@@ -434,9 +434,15 @@ final class Model: ObservableObject {
         let (ip, loc) = await traceViaTunnel()
         let host = config.hostTrimmed
         let expected = await Task.detached { Net.cached(host) ?? (Net.isIP(host) ? host : resolveIPv4(host)) }.value
-        let ipOK = !ip.isEmpty && loc != "RU" && (expected == nil || ip == expected)
+        // SSH может подключаться к IPv4 сервера, а tinyproxy — выходить в интернет по его IPv6.
+        // Это тот же сервер: трафик уже прошёл через подтверждённый SSH-туннель. Разные семейства
+        // адресов не должны делать исправный туннель красным, но другой адрес того же семейства — должны.
+        let otherAddressFamily = expected != nil && (expected!.contains(":") != ip.contains(":"))
+        let ipOK = !ip.isEmpty && loc != "RU" && (expected == nil || ip == expected || otherAddressFamily)
         var t2 = ip.isEmpty ? "нет ответа" : "\(ip), \(loc)"
-        if !ip.isEmpty && !ipOK, let e = expected { t2 += " — ожидался \(e)" }
+        if !ip.isEmpty && otherAddressFamily, let e = expected {
+            t2 += " — IPv\(ip.contains(":") ? "6" : "4") сервера (адрес SSH: \(e))"
+        } else if !ip.isEmpty && !ipOK, let e = expected { t2 += " — ожидался \(e)" }
         await step(i, ipOK, t2); i += 1
 
         // Claude Code берёт прокси из своих настроек — VPN на это не влияет.

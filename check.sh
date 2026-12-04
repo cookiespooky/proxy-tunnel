@@ -8,7 +8,12 @@
 CONF="$HOME/Library/Application Support/Proxy Tunnel/config.json"
 STATE="$HOME/Library/Application Support/Proxy Tunnel/cli-proxy"
 conf() { python3 -c 'import json,sys;c=json.load(open(sys.argv[1]));print(c.get(sys.argv[2],sys.argv[3]))' "$CONF" "$1" "$2" 2>/dev/null || echo "$2"; }
-EXPECT_IP=$(conf host "")
+HOST=$(conf host "")
+case "$HOST" in
+  *:*) EXPECT_IP=$HOST ;;
+  *[!0-9.]*) EXPECT_IP=$(dscacheutil -q host -a name "$HOST" 2>/dev/null | awk '/ip_address:/{if ($2 !~ /:/) {print $2; exit}}') ;;
+  *) EXPECT_IP=$HOST ;;
+esac
 LOCAL=$(conf localPort 8888)
 PACP=$(conf pacPort 8889)
 PROXY="http://127.0.0.1:$LOCAL"
@@ -38,8 +43,17 @@ else
 fi
 trace=$(curl -s -x "$PROXY" --max-time 10 https://claude.ai/cdn-cgi/trace)
 ip=$(echo "$trace" | sed -n 's/^ip=//p'); loc=$(echo "$trace" | sed -n 's/^loc=//p')
-if [ -n "$ip" ] && [ "$ip" = "$EXPECT_IP" ] && [ "$loc" != "RU" ]; then
-  ok "claude.ai через туннель видит $ip, $loc"
+other_family=0
+if [ -n "$EXPECT_IP" ]; then
+  expected_v6=0; actual_v6=0
+  case "$EXPECT_IP" in *:*) expected_v6=1 ;; esac
+  case "$ip" in *:*) actual_v6=1 ;; esac
+  [ "$expected_v6" != "$actual_v6" ] && other_family=1
+fi
+if [ -n "$ip" ] && [ "$loc" != "RU" ] && { [ -z "$EXPECT_IP" ] || [ "$ip" = "$EXPECT_IP" ] || [ "$other_family" = 1 ]; }; then
+  detail="$ip, $loc"
+  [ "$other_family" = 1 ] && detail="$detail — другой адрес сервера для IPv4/IPv6 (SSH: $EXPECT_IP)"
+  ok "claude.ai через туннель видит $detail"
 else
   fail "claude.ai через туннель видит «${ip:-нет ответа}» «${loc}» — ожидалось ${EXPECT_IP:-адрес из настроек}, не RU"
 fi

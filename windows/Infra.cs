@@ -81,6 +81,7 @@ public sealed class Config
     public const string RentServerUrl = "https://cloud4box.com/?from=108671";
     /// Ссылки окна «?»: страница инструмента, Life OS, автор.
     public const string ToolPageUrl = "https://antonlozhkin.ru/cases/proxy-tunnel/";
+    public const string ChangelogUrl = "https://antonlozhkin.ru/cases/proxy-tunnel/#chto-novogo";
     public const string LifeOSUrl = "https://lifeos.antonlozhkin.ru/";
 
     [JsonIgnore] public string HostT => Host.Trim();

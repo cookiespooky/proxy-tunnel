@@ -75,6 +75,7 @@ struct Config: Codable, Equatable {
     static let rentServerURL = URL(string: "https://cloud4box.com/?from=108671")!
     /// Ссылки окошка «?»: страница инструмента, Life OS, автор.
     static let toolPageURL = URL(string: "https://antonlozhkin.ru/cases/proxy-tunnel/")!
+    static let changelogURL = URL(string: "https://antonlozhkin.ru/cases/proxy-tunnel/#chto-novogo")!
     /// Разделы статьи — для кнопок «i» в настройках.
     static let howURL = URL(string: "https://antonlozhkin.ru/cases/proxy-tunnel/#kak-rabotaet")!
     static let routesURL = URL(string: "https://antonlozhkin.ru/cases/proxy-tunnel/#chto-idiot-cherez-server")!

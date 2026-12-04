@@ -224,9 +224,15 @@ public sealed class Core
 
         var (ip, loc) = await Net.Trace(c.ProxyUrl);
         var expected = await Task.Run(() => Net.ResolveIPv4(c.HostT));
-        var ipOk = ip.Length > 0 && loc != "RU" && (expected == null || ip == expected);
+        // SSH может подключаться к IPv4 сервера, а прокси — выходить в интернет по его IPv6.
+        // Разные семейства адресов допустимы после подтверждённого SSH-туннеля; другой адрес
+        // того же семейства остаётся ошибкой.
+        var otherAddressFamily = expected != null && (expected.Contains(':') != ip.Contains(':'));
+        var ipOk = ip.Length > 0 && loc != "RU" && (expected == null || ip == expected || otherAddressFamily);
         work[i].Ok = ipOk;
-        work[i].Detail = ip.Length == 0 ? "нет ответа" : $"{ip}, {loc}" + (!ipOk && expected != null ? $" — ожидался {expected}" : "");
+        work[i].Detail = ip.Length == 0 ? "нет ответа" : $"{ip}, {loc}" +
+            (otherAddressFamily && expected != null ? $" — IPv{(ip.Contains(':') ? 6 : 4)} сервера (адрес SSH: {expected})" :
+             !ipOk && expected != null ? $" — ожидался {expected}" : "");
         i++;
 
         if (c.ClaudeCode)

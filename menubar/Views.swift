@@ -145,36 +145,68 @@ struct TunnelSetupCard: View {
     }
 }
 
-/// Окошко «?»: что это и как пользоваться. Ссылки подчёркнуты: в popover без этого они не отличаются от текста.
+enum AboutTab: String { case about, changes }
+
+/// Окошко «?»: что это, как пользоваться и что менялось. Ссылки подчёркнуты: в popover без этого они не отличаются от текста.
 struct AboutView: View {
+    @State private var tab = AboutTab.about
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Proxy Tunnel").font(.system(size: 14, weight: .semibold))
-            Text("Отправляет Claude и выбранные сайты через ваш сервер за границей. Всё остальное работает напрямую, как без программы.")
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("1. Настройки → адрес сервера → «Настроить сервер». Это один раз.")
-                Text("2. Нажмите на верхнюю карточку — туннель включится.")
-                Text("3. Перезапустите Claude Code и браузер.")
-                Text("Сайты для туннеля — в настройках, раздел «Через туннель». Если что-то не так — загляните в журнал.")
-                    .foregroundColor(Palette.sub)
+            Picker("", selection: $tab) {
+                Text("О программе").tag(AboutTab.about)
+                Text("Что нового").tag(AboutTab.changes)
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
-            // Ссылки — столбиком, каждая на своей строке; так же в окне «?» на Windows.
-            VStack(alignment: .leading, spacing: 4) {
-                Link(destination: Config.toolPageURL) { Text("Подробнее об инструменте").underline() }
-                HStack(spacing: 0) {
-                    Text("Инструмент лаборатории ")
-                    Link(destination: Config.lifeOSURL) { Text("Life OS").underline() }
+            switch tab {
+            case .about:
+                Text("Отправляет Claude и выбранные сайты через ваш сервер за границей. Всё остальное работает напрямую, как без программы.")
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("1. Настройки → адрес сервера → «Настроить сервер». Это один раз.")
+                    Text("2. Нажмите на верхнюю карточку — туннель включится.")
+                    Text("3. Перезапустите Claude Code и браузер.")
+                    Text("Сайты для туннеля — в настройках, раздел «Через туннель». Если что-то не так — загляните в журнал.")
+                        .foregroundColor(Palette.sub)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Link(destination: Config.toolPageURL) { Text("Подробнее об инструменте").underline() }
+                    HStack(spacing: 0) {
+                        Text("Инструмент лаборатории ")
+                        Link(destination: Config.lifeOSURL) { Text("Life OS").underline() }
+                    }
+                }
+                .padding(.top, 2)
+            case .changes:
+                VStack(alignment: .leading, spacing: 8) {
+                    ChangeRow(version: "1.4", text: "Проверка не краснеет, если сервер выходит в интернет по IPv6. В окне «?» — что нового.")
+                    ChangeRow(version: "1.3.1", text: "Codex и Gemini в терминале Windows идут через туннель сами.")
+                    ChangeRow(version: "1.3", text: "Codex, Gemini и, по желанию, VS Code на Mac.")
+                    ChangeRow(version: "1.2.1", text: "На Mac остаётся только одна запущенная копия программы.")
+                    ChangeRow(version: "1.2", text: "ChatGPT и Gemini добавлены в стандартный список сайтов.")
+                    Link(destination: Config.changelogURL) { Text("Все версии на сайте").underline() }
+                        .padding(.top, 2)
                 }
             }
-            .padding(.top, 2)
         }
         .font(.system(size: 12))
         .padding(14)
-        .frame(width: 300)
+        .frame(width: 320)
+    }
+}
+
+struct ChangeRow: View {
+    let version: String
+    let text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Версия \(version)").fontWeight(.semibold)
+            Text(text).foregroundColor(Palette.sub).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -229,6 +261,7 @@ struct PanelView: View {
                     Image(systemName: "arrow.down.circle.fill").foregroundColor(Palette.blue)
                     Text("Доступна версия \(v)").font(.system(size: 13))
                     Spacer()
+                    InfoLink(url: Config.changelogURL, help: "Что нового")
                     Link("Скачать", destination: Update.downloadURL).font(.system(size: 13, weight: .medium))
                 }
                 .padding(10)
@@ -301,6 +334,8 @@ struct SettingsView: View {
     @State private var loaded = false
     @State private var confirmForget = false
     @State private var confirmResetup = false
+    @State private var vscodeExpanded = false
+    @State private var advancedExpanded = false
     @FocusState private var hostFocused: Bool
 
     private let plainInt = IntegerFormatStyle<Int>().grouping(.never)
@@ -308,6 +343,62 @@ struct SettingsView: View {
     /// Галочка «что через туннель»: сохраняется сразу, туннель не переподключается.
     private func toggle(_ title: String, _ k: WritableKeyPath<Config, Bool>) -> some View {
         Toggle(title, isOn: Binding(get: { m.config[keyPath: k] }, set: { m.setToggle(k, $0) }))
+    }
+
+    private var vscodeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button { vscodeExpanded.toggle() } label: {
+                    Label("VS Code", systemImage: vscodeExpanded ? "chevron.down" : "chevron.right")
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                InfoLink(url: Config.routesURL, help: "Что идёт через сервер — статья на сайте")
+            }
+            if vscodeExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    Hint("Claude Code в VS Code — по галочке «Claude Code» выше. Остальное в VS Code само по себе идёт напрямую.")
+                    toggle("Codex в VS Code — через туннель", \.vscodeCodex)
+                    Hint("Расширение Codex запускается через посредника Proxy Tunnel и идёт через сервер, пока туннель включён. Программа пишет одну строку в настройки VS Code (служебная настройка расширения — может перестать работать после его обновления, проверка это покажет). После переключения перезапустите VS Code.")
+                    toggle("Весь VS Code — через туннель", \.vscodeAll)
+                    Hint("Всё, что делает VS Code, — любые расширения (Gemini, Copilot и другие), их загрузка и команды в его терминале — идёт через сервер. Действует, если открыть VS Code из Dock при включённом туннеле. Выключили туннель при открытом VS Code — он останется без сети до перезапуска.")
+                }
+            }
+        }
+    }
+
+    private var advancedSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button { advancedExpanded.toggle() } label: {
+                    Label("Дополнительно", systemImage: advancedExpanded ? "chevron.down" : "chevron.right")
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                InfoLink(url: Config.limitsURL, help: "Ограничения — статья на сайте")
+            }
+            if advancedExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    Group {
+                        Hint("Менять не нужно, если всё работает. Любое изменение — после «Сохранить», туннель переподключится.")
+                        TextField("Пользователь туннеля", text: $draft.user)
+                        Hint("Под этим именем программа держит туннель. На сервере ему разрешён только туннель.")
+                        TextField("Интерфейс для туннеля", text: $draft.interface, prompt: Text("автоматически"))
+                        Hint("Через какую сеть идёт связь с сервером. Пусто — программа сама выбирает прямую сеть, мимо VPN.")
+                        TextField("Порт туннеля на Маке", value: $draft.localPort, format: plainInt)
+                        Hint("Адрес 127.0.0.1:порт на этом Маке — через него идут Claude Code, codex и gemini. Менять, если порт занят.")
+                    }
+                    Group {
+                        TextField("Порт прокси на сервере", value: $draft.remotePort, format: plainInt)
+                        Hint("Куда на сервере ведёт туннель. Должен совпадать с настройкой сервера.")
+                        TextField("Порт PAC", value: $draft.pacPort, format: plainInt)
+                        Hint("Отсюда браузер берёт список сайтов для туннеля.")
+                        Button("Забыть ключ сервера…") { confirmForget = true }
+                        Hint("Только если сервер переустановили и программа пишет, что его ключ изменился.")
+                    }
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -369,35 +460,8 @@ struct SettingsView: View {
                 InfoHeader(title: "Через туннель", url: Config.routesURL, help: "Что идёт через сервер — статья на сайте")
             }
 
-            Section {
-                Hint("Claude Code в VS Code — по галочке «Claude Code» выше. Остальное в VS Code само по себе идёт напрямую.")
-                toggle("Codex в VS Code — через туннель", \.vscodeCodex)
-                Hint("Расширение Codex запускается через посредника Proxy Tunnel и идёт через сервер, пока туннель включён. Программа пишет одну строку в настройки VS Code (служебная настройка расширения — может перестать работать после его обновления, проверка это покажет). После переключения перезапустите VS Code.")
-                toggle("Весь VS Code — через туннель", \.vscodeAll)
-                Hint("Всё, что делает VS Code, — любые расширения (Gemini, Copilot и другие), их загрузка и команды в его терминале — идёт через сервер. Действует, если открыть VS Code из Dock при включённом туннеле. Выключили туннель при открытом VS Code — он останется без сети до перезапуска.")
-            } header: {
-                InfoHeader(title: "VS Code", url: Config.routesURL, help: "Что идёт через сервер — статья на сайте")
-            }
-
-            Section {
-                Hint("Менять не нужно, если всё работает. Любое изменение — после «Сохранить», туннель переподключится.")
-                Group {
-                    TextField("Пользователь туннеля", text: $draft.user)
-                    Hint("Под этим именем программа держит туннель. На сервере ему разрешён только туннель.")
-                    TextField("Интерфейс для туннеля", text: $draft.interface, prompt: Text("автоматически"))
-                    Hint("Через какую сеть идёт связь с сервером. Пусто — программа сама выбирает прямую сеть, мимо VPN.")
-                    TextField("Порт туннеля на Маке", value: $draft.localPort, format: plainInt)
-                    Hint("Адрес 127.0.0.1:порт на этом Маке — через него идут Claude Code, codex и gemini. Менять, если порт занят.")
-                    TextField("Порт прокси на сервере", value: $draft.remotePort, format: plainInt)
-                    Hint("Куда на сервере ведёт туннель. Должен совпадать с настройкой сервера.")
-                }
-                TextField("Порт PAC", value: $draft.pacPort, format: plainInt)
-                Hint("Отсюда браузер берёт список сайтов для туннеля.")
-                Button("Забыть ключ сервера…") { confirmForget = true }
-                Hint("Только если сервер переустановили и программа пишет, что его ключ изменился.")
-            } header: {
-                InfoHeader(title: "Дополнительно", url: Config.limitsURL, help: "Ограничения — статья на сайте")
-            }
+            vscodeSection
+            advancedSection
 
             if !note.isEmpty {
                 Text(note).font(.caption).foregroundColor(.primary.opacity(0.7))
