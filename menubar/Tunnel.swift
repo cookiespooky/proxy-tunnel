@@ -27,6 +27,20 @@ final class Tunnel: ObservableObject {
         running = false
     }
 
+    var pid: Int32? { process?.processIdentifier }
+
+    /// Новый ssh вместо зависшего: процесс жив и порт открыт, но TCP-соединение к серверу встало
+    /// (очередь на отправку полна — так бывает, когда сеть душит долгое соединение за границу).
+    /// Редкие keepalive при этом проходят, и ServerAlive ssh не закрывает — закрываем сами.
+    func restart() async {
+        guard wanted, let c = config else { return }
+        let old = process
+        stop()
+        // Порт освобождается, когда старый ssh завершится; иначе новый упадёт на ExitOnForwardFailure.
+        for _ in 0..<30 where old?.isRunning == true { try? await Task.sleep(nanoseconds: 100_000_000) }
+        start(c)
+    }
+
     private func launch() {
         guard wanted, process == nil, let c = config, c.isComplete else { return }
         let p = Process()

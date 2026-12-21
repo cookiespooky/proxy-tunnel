@@ -9,6 +9,7 @@ public sealed class Step
     public string Title = "";
     public bool? Ok;          // null — ещё идёт или не начат
     public bool Running;
+    public bool Warn;         // работает с оговоркой — жёлтый пункт, итогу не мешает
     public string Detail = "";
     public Step(string t) { Title = t; }
 }
@@ -222,17 +223,22 @@ public sealed class Core
         work[i].Detail = running ? "" : (Tunnel.LastError.Length > 0 ? Tunnel.LastError : "подключаюсь…");
         i++;
 
-        var (ip, loc) = await Net.Trace(c.ProxyUrl);
+        var exit = await Tunnel.CheckExit(c.ProxyUrl);
+        var (ip, loc) = (exit.Ip, exit.Loc);
         var expected = await Task.Run(() => Net.ResolveIPv4(c.HostT));
         // SSH может подключаться к IPv4 сервера, а прокси — выходить в интернет по его IPv6.
         // Разные семейства адресов допустимы после подтверждённого SSH-туннеля; другой адрес
         // того же семейства остаётся ошибкой.
         var otherAddressFamily = expected != null && (expected.Contains(':') != ip.Contains(':'));
         var ipOk = ip.Length > 0 && loc != "RU" && (expected == null || ip == expected || otherAddressFamily);
-        work[i].Ok = ipOk;
-        work[i].Detail = ip.Length == 0 ? "нет ответа" : $"{ip}, {loc}" +
+        work[i].Ok = ipOk || exit.BusyRate > 0;
+        work[i].Warn = exit.BusyRate > 0;
+        work[i].Detail = exit.BusyRate > 0
+            ? $"туннель занят: отправляет {Math.Max(1, exit.BusyRate / 1024)} КБ/с, проверка не дождалась очереди. Медленно, но работает"
+            : ip.Length == 0 ? "нет ответа" : $"{ip}, {loc}" +
             (otherAddressFamily && expected != null ? $" — IPv{(ip.Contains(':') ? 6 : 4)} сервера (адрес SSH: {expected})" :
-             !ipOk && expected != null ? $" — ожидался {expected}" : "");
+             !ipOk && expected != null ? $" — ожидался {expected}" : "") +
+            (exit.Revived ? " — соединение зависало, переподключено" : "");
         i++;
 
         if (c.ClaudeCode)

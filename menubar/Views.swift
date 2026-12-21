@@ -183,6 +183,7 @@ struct AboutView: View {
                 .padding(.top, 2)
             case .changes:
                 VStack(alignment: .leading, spacing: 8) {
+                    ChangeRow(version: "1.4.1", text: "Зависшее соединение программа замечает и переподключает сама. Занятый туннель не обрывает.")
                     ChangeRow(version: "1.4", text: "Проверка не краснеет, если сервер выходит в интернет по IPv6. В окне «?» — что нового.")
                     ChangeRow(version: "1.3.1", text: "Codex и Gemini в терминале Windows идут через туннель сами.")
                     ChangeRow(version: "1.3", text: "Codex, Gemini и, по желанию, VS Code на Mac.")

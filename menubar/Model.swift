@@ -130,6 +130,8 @@ final class Model: ObservableObject {
     /// Последняя версия по словам сервера обновлений; новее установленной — в панели строка «Доступна версия…».
     @Published var latestVersion: String? = Update.knownLatest
     private var pingFailedAt = Date.distantPast
+    /// Когда проверка в последний раз сама переподключала зависший туннель.
+    private var lastRevive = Date.distantPast
     let tunnel = Tunnel()
     let pac = PacServer()
 
@@ -431,7 +433,34 @@ final class Model: ObservableObject {
         await step(i, tunnel.running && port, t1); i += 1
 
         // Доказательство для всего, что идёт через прокси: claude.ai видит адрес сервера, а не VPN и не Россию.
-        let (ip, loc) = await traceViaTunnel()
+        var (ip, loc) = await traceViaTunnel()
+        // ssh жив, порт открыт, а ответа нет. Две разные причины, и все каналы туннеля идут по одному
+        // TCP-соединению, так что проверка стоит в очереди за всем остальным:
+        // — туннель занят: медленный канал (прямой путь до сервера бывает ~30 КБ/с) везёт большой запрос
+        //   Claude Code — ssh отправляет данные; переподключение оборвало бы этот запрос, так что только жёлтый пункт;
+        // — соединение зависло: ssh почти ничего не отправляет, а keepalive изредка проходит, и сам ssh
+        //   не закроется — переподключаемся здесь, и при «Проверить», и в фоновой проверке. Не чаще раза в минуту.
+        var revived = false, busyRate = 0
+        if ip.isEmpty && tunnel.running && port, let pid = tunnel.pid {
+            let a = await sshBytesOut(pid)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let b = await sshBytesOut(pid)
+            if let a, let b, b - a >= 3000 { busyRate = (b - a) / 3 }
+        }
+        if ip.isEmpty && busyRate > 0 {
+            Log.append("выход через туннель не ответил за 8 с, но ssh отправляет \(busyRate / 1024) КБ/с — туннель занят, не переподключаю")
+        } else if ip.isEmpty && tunnel.running && port && Date().timeIntervalSince(lastRevive) > 60 {
+            lastRevive = Date()
+            Log.append("выход через туннель не отвечает при живом ssh — переподключаю")
+            await tunnel.restart()
+            for _ in 0..<20 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if await run(["/usr/bin/nc", "-z", "-w", "1", "127.0.0.1", String(config.localPort)]).0 == 0 { break }
+            }
+            (ip, loc) = await traceViaTunnel()
+            revived = !ip.isEmpty
+            Log.append(revived ? "после переподключения выход отвечает" : "и после переподключения выход не отвечает")
+        }
         let host = config.hostTrimmed
         let expected = await Task.detached { Net.cached(host) ?? (Net.isIP(host) ? host : resolveIPv4(host)) }.value
         // SSH может подключаться к IPv4 сервера, а tinyproxy — выходить в интернет по его IPv6.
@@ -443,7 +472,11 @@ final class Model: ObservableObject {
         if !ip.isEmpty && otherAddressFamily, let e = expected {
             t2 += " — IPv\(ip.contains(":") ? "6" : "4") сервера (адрес SSH: \(e))"
         } else if !ip.isEmpty && !ipOK, let e = expected { t2 += " — ожидался \(e)" }
-        await step(i, ipOK, t2); i += 1
+        if revived { t2 += " — соединение зависало, переподключено" }
+        if busyRate > 0 {
+            t2 = "туннель занят: отправляет \(max(1, busyRate / 1024)) КБ/с, проверка не дождалась очереди. Медленно, но работает"
+        }
+        await step(i, ipOK || busyRate > 0, t2, warn: busyRate > 0); i += 1
 
         // Claude Code берёт прокси из своих настроек — VPN на это не влияет.
         if config.claudeCode {
@@ -843,6 +876,17 @@ final class Model: ObservableObject {
         guard let l = out.split(separator: "\n").first(where: { $0.contains("interface:") }) else { return false }
         let i = l.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) ?? ""
         return i.hasPrefix("utun") || i.hasPrefix("ppp") || i.hasPrefix("ipsec")
+    }
+
+    /// Сколько байт ssh туннеля отправил с запуска (nettop); nil — не узнать.
+    func sshBytesOut(_ pid: Int32) async -> Int? {
+        let (code, out) = await run(["/usr/bin/nettop", "-P", "-L", "1", "-p", String(pid), "-J", "bytes_out", "-x"])
+        guard code == 0 else { return nil }
+        for line in out.split(separator: "\n") where line.hasPrefix("ssh.") {
+            let cols = line.split(separator: ",", omittingEmptySubsequences: false)
+            if cols.count > 1, let n = Int(cols[1]) { return n }
+        }
+        return nil
     }
 
     func traceViaTunnel() async -> (String, String) {

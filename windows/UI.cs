@@ -55,8 +55,8 @@ static class Ui
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
-    public static string Mark(Step s) => s.Running ? "…" : s.Ok == true ? "✓" : s.Ok == false ? "✗" : "○";
-    public static Color MarkColor(Step s) => s.Ok == true ? Palette.Green : s.Ok == false ? Palette.Red : Palette.Gray;
+    public static string Mark(Step s) => s.Running ? "…" : s.Warn ? "!" : s.Ok == true ? "✓" : s.Ok == false ? "✗" : "○";
+    public static Color MarkColor(Step s) => s.Warn ? Palette.Orange : s.Ok == true ? Palette.Green : s.Ok == false ? Palette.Red : Palette.Gray;
 
     /// Список шагов: значок, название, пояснение под ним.
     public static void FillSteps(FlowLayoutPanel panel, IEnumerable<Step> steps, int width)
@@ -159,6 +159,8 @@ sealed class AboutForm : Form
 
         var changes = Ui.Column(W - 20);
         changes.Padding = new Padding(8);
+        changes.Controls.Add(Ui.L("Версия 1.4.1", Palette.Bold, width: W - 20));
+        changes.Controls.Add(Ui.L("Зависшее соединение программа замечает и переподключает сама. Занятый туннель не обрывает.", Palette.Small, Palette.Sub, W - 20));
         changes.Controls.Add(Ui.L("Версия 1.4", Palette.Bold, width: W - 20));
         changes.Controls.Add(Ui.L("Проверка не краснеет, если сервер выходит в интернет по IPv6. В окне «?» — что нового.", Palette.Small, Palette.Sub, W - 20));
         changes.Controls.Add(Ui.L("Версия 1.3.1", Palette.Bold, width: W - 20));
@@ -359,6 +361,11 @@ sealed class StatusForm : Form
             return;
         }
         if (core.Checking) { (c.Title, c.Subtitle, c.Glyph, c.Accent) = ("Проверяю…", "", "…", Palette.Gray); return; }
+        if (core.VerdictOK && core.Steps.Any(s => s.Warn))
+        {
+            (c.Title, c.Subtitle, c.Glyph, c.Accent) = ("Claude — через туннель", "туннель занят, ответы медленные — см. ниже", "!", Palette.Orange);
+            return;
+        }
         if (core.VerdictOK)
         {
             var where = core.Steps.Count > 1 ? core.Steps[1].Detail : "";
@@ -784,7 +791,7 @@ public sealed class TrayApp : ApplicationContext
         string state;
         if (!core.Config.IsComplete) state = "setup";
         else if (!core.Enabled) state = "off";
-        else if (core.VerdictOK) state = "ok";
+        else if (core.VerdictOK) state = core.Steps.Any(s => s.Warn) ? "busy" : "ok";
         else if (core.Steps.Count > 1 && core.Steps.Take(core.Steps.Count - 1).All(s => s.Ok == true)) state = "partial";
         else if (core.Steps.Count == 0) state = "off";
         else state = "fail";
@@ -794,6 +801,7 @@ public sealed class TrayApp : ApplicationContext
             "ok" => "Proxy Tunnel — Claude через туннель",
             "off" => "Proxy Tunnel — выключен",
             "setup" => "Proxy Tunnel — не настроен",
+            "busy" => "Proxy Tunnel — туннель занят, работает медленно",
             "partial" => "Proxy Tunnel — работает, кроме сайтов в браузере",
             _ => "Proxy Tunnel — соединение не готово"
         };
@@ -805,7 +813,7 @@ public sealed class TrayApp : ApplicationContext
         var (color, glyph) = state switch
         {
             "ok" => (Palette.Green, "✓"),
-            "partial" => (Palette.Orange, "!"),
+            "partial" or "busy" => (Palette.Orange, "!"),
             "fail" => (Palette.Red, "✕"),
             "setup" => (Palette.Orange, "?"),
             _ => (Palette.Gray, "")

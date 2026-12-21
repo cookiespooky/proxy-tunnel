@@ -2,6 +2,7 @@
 // То же устройство, что у версии для Mac (menubar/), — описание в TECHNICAL.md.
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -391,6 +392,9 @@ public static class Ssh
     }
 }
 
+/// Ответ проверки выхода. Revived — соединение зависало и переподключено; BusyRate > 0 — туннель занят, байт в секунду.
+public sealed record ExitCheck(string Ip, string Loc, bool Revived, int BusyRate);
+
 /// Туннель: ssh-подключение пользователем туннеля и проброс 127.0.0.1:<порт> на прокси сервера.
 /// Обрыв — переподключение с паузой 3 → 60 секунд.
 public sealed class Tunnel
@@ -416,6 +420,61 @@ public sealed class Tunnel
         cts = null;
         Close();
         Running = false;
+    }
+
+    DateTime lastRevive = DateTime.MinValue;
+
+    /// Что claude.ai видит через туннель; зависшее соединение переподключает.
+    /// ssh подключён, а ответа нет — причины две, и все каналы туннеля идут по одному TCP-соединению:
+    /// — туннель занят: медленный канал везёт большой запрос, ssh отправляет данные; переподключение оборвало бы его;
+    /// — соединение зависло: ssh почти ничего не отправляет, а сам не закроется — закрываем здесь, не чаще раза в минуту.
+    public async Task<ExitCheck> CheckExit(string proxyUrl)
+    {
+        var (ip, loc) = await Net.Trace(proxyUrl);
+        var stuck = client;
+        if (ip.Length > 0 || !Running || stuck == null) return new(ip, loc, false, 0);
+
+        var a = BytesOut(stuck);
+        await Task.Delay(3000);
+        var b = BytesOut(stuck);
+        if (a is { } from && b is { } to && to - from >= 3000)
+        {
+            var rate = (int)((to - from) / 3);
+            Log.Append($"выход через туннель не ответил за 10 с, но ssh отправляет {rate / 1024} КБ/с — туннель занят, не переподключаю");
+            return new("", "", false, rate);
+        }
+        // Пока ждали, туннель выключили или он переподключился сам — трогать нечего.
+        if (!Running || !ReferenceEquals(client, stuck) || DateTime.UtcNow - lastRevive < TimeSpan.FromMinutes(1))
+            return new("", "", false, 0);
+
+        lastRevive = DateTime.UtcNow;
+        Log.Append("выход через туннель не отвечает при живом ssh — переподключаю");
+        // Закрываем сам сокет: Disconnect ждал бы отправки в зависшее соединение. Дальше Loop подключится заново.
+        try { RawSocket(stuck)?.Dispose(); } catch { }
+        for (var i = 0; i < 40 && (!Running || ReferenceEquals(client, stuck)); i++) await Task.Delay(500);
+        (ip, loc) = await Net.Trace(proxyUrl);
+        Log.Append(ip.Length > 0 ? "после переподключения выход отвечает" : "и после переподключения выход не отвечает");
+        return new(ip, loc, ip.Length > 0, 0);
+    }
+
+    /// Сокет ssh. SSH.NET его не показывает; поля проверены на версии, закреплённой в ProxyTunnel.csproj.
+    static Socket? RawSocket(SshClient c)
+    {
+        const BindingFlags F = BindingFlags.Instance | BindingFlags.NonPublic;
+        var session = typeof(BaseClient).GetProperty("Session", F)?.GetValue(c);
+        return session?.GetType().GetField("_socket", F)?.GetValue(session) as Socket;
+    }
+
+    /// Сколько байт ssh отправил с подключения (SIO_TCP_INFO, Windows 10 1703+); null — не узнать.
+    static long? BytesOut(SshClient c)
+    {
+        try
+        {
+            var info = new byte[88];   // TCP_INFO_v0, BytesOut — по смещению 48
+            var n = RawSocket(c)?.IOControl(unchecked((int)0xD8000027), new byte[4], info) ?? 0;
+            return n >= 56 ? BitConverter.ToInt64(info, 48) : null;
+        }
+        catch { return null; }
     }
 
     void Close()
